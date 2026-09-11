@@ -19,7 +19,10 @@ import logging
 from pathlib import Path
 from typing import List, Set, Dict, Any, Tuple, Optional
 
-from .postprocess import normalize_sql, postfix_num_bloat, extract_prompt_question
+try:
+    from .postprocess import normalize_sql, postfix_num_bloat, extract_prompt_question
+except (ImportError, ValueError):
+    from postprocess import normalize_sql, postfix_num_bloat, extract_prompt_question
 
 logger = logging.getLogger(__name__)
 

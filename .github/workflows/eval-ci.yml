@@ -30,15 +30,15 @@ jobs:
 
     - name: Run FSM Decoder Unit Tests (CPU)
       run: |
-        python src/constrained_decoder.py
+        python -m src.constrained_decoder
 
     - name: Run Post-Processing Demonstration
       run: |
-        python src/postprocess.py
+        python -m src.postprocess
 
     - name: Run Hybrid Inference Self-Test
       run: |
-        python src/hybrid_inference.py
+        python -m src.hybrid_inference
 
     - name: Run Full CPU Reproduction Benchmark
       run: |
