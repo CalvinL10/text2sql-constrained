@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "text2sql-constrained"
+version = "1.0.0"
+description = "Production-Grade Constrained Text-to-SQL Engine: Fine-tuning Llama-3-8B & Outlines FSM Decoding Analysis"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [
+    { name = "Zishun Liu", email = "zishunli@usc.edu" }
+]
+keywords = [
+    "text-to-sql",
+    "constrained-decoding",
+    "finite-state-machine",
+    "llama-3",
+    "qlora",
+    "peft",
+    "outlines",
+    "sqlite"
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Database :: Front-Ends",
+]
+dependencies = [
+    "sqlparse>=0.5.0",
+    "matplotlib>=3.7.0",
+    "numpy>=1.24.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/CalvinL10/text2sql-constrained"
+Repository = "https://github.com/CalvinL10/text2sql-constrained.git"
+Issues = "https://github.com/CalvinL10/text2sql-constrained/issues"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]

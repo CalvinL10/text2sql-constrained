@@ -1,0 +1,453 @@
+\documentclass{article}
+
+% NeurIPS 2024 style
+\usepackage[final]{neurips_2024}
+
+% Standard packages
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{graphicx}
+\usepackage{natbib}
+\usepackage{microtype}
+\usepackage{float}
+\usepackage{tabularx}
+\title{Robust Text-to-SQL Generation via Fine-Tuning and Constrained 
+Decoding}
+
+\author{
+  Zishun Liu \quad Junzhe Tang \quad Yunpu Fan \quad Sreekant Baheti \quad Ashwath Subash\\
+  University of Southern California \\
+  \texttt{\{zishunli, junzheta, yunpufan, bahetis, asubash\}@usc.edu}
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Large Language Models (LLMs) have demonstrated remarkable capabilities in translating natural language questions into executable database queries (Text-to-SQL). However, the autoregressive nature of these models inherently struggles with the rigid structural and grammatical constraints of formal query languages, often leading to invalid syntax and schema hallucinations. To mitigate this, the prevailing industry and academic standard has been to employ Constrained Decoding (CD)—leveraging Finite-State Machines (FSMs) or Context-Free Grammars (CFGs) to restrict the token generation space strictly to valid SQL syntax. In this research, we challenge the universality of this paradigm. Through rigorous experimentation on the WikiSQL dataset, we fine-tuned a Llama-3-8B-Instruct model using Quantized Low-Rank Adaptation (QLoRA). We report a counter-intuitive finding: when a model is highly optimized for a specific domain, achieving a 100\% Syntactic Validity Rate (SVR) through fine-tuning alone, the introduction of Constrained Decoding—whether rigid (Hard CD) or dynamic (Adaptive Soft CD)—not only fails to improve performance but actively degrades it. Our experiments reveal that applying CD to a syntactically perfect model disrupts its autoregressive semantic rhythm, artificially inducing pathological generation behaviors such as ``Number Bloat,'' which significantly reduces both Exact Match (EM) and Execution Accuracy (EX) metrics. Furthermore, while the subsequent integration of advanced search heuristics, including Beam Search and Execution Feedback, managed to recover a portion of the outputs corrupted by CD, these complex pipelines still failed to surpass the performance of the pure, unconstrained Supervised Fine-Tuning (SFT) baseline. This paper argues that for high-quality, task-specific fine-tuned models, the true bottleneck lies entirely in semantic understanding and schema grounding (e.g., aggregation function confusion and column misalignment) rather than grammatical formatting, rendering syntactic guardrails not only redundant but actively counterproductive.
+\end{abstract}
+
+%% ============================================================================
+%% SECTION 1: INTRODUCTION
+%% ============================================================================
+
+\section{Introduction}
+\subsection{Background and Problem Statement}
+
+The rapid evolution of Large Language Models (LLMs) has catalyzed a paradigm shift in Text-to-SQL tasks, democratizing data access by translating natural language into executable queries \citep{zhong2017seq2sql, roziere2023codellama}. However, the probabilistic, autoregressive nature of LLMs inherently conflicts with the deterministic constraints of structured query languages \citep{li2023can}. Consequently, off-the-shelf models frequently suffer from syntax errors and schema hallucinations. To bridge this gap, the community relies on Parameter-Efficient Fine-Tuning (PEFT) \citep{dettmers2023qlora} for semantic alignment and Constrained Decoding (CD) \citep{scholak2021picard} for syntactic enforcement.
+
+The conventional wisdom dictates that CD acts as an essential safety net. However, as baseline capabilities of foundation models increase, a critical question emerges: \textit{What happens when the model no longer makes syntactic errors?} Following the QLoRA fine-tuning of Llama-3-8B-Instruct on WikiSQL, our model achieved a Syntactic Validity Rate (SVR) of 100\%. Yet, Exact Match (EM) plateaued at 76.00\% due to purely semantic failures (e.g., confusing \texttt{COUNT} with \texttt{MAX}). Because CD is an exclusively syntactic intervention, applying it to a syntactically perfect model lacks a legitimate purpose. This research systematically evaluates the empirical consequences of forcing logits-level constraints on models whose sole bottlenecks are semantic.
+
+
+
+
+\subsection{Proposed Approach and Key Findings}
+
+To systematically investigate the interaction between high-quality fine-tuning and inference-time constraints, we designed a multi-phase evaluation framework. We established our pure QLoRA SFT model as the baseline and subsequently introduced various decoding interventions, progressing from rigid grammatical enforcement to dynamic, heuristic-driven search strategies. We first applied Hard Constrained Decoding (masking all illegal tokens to $-\infty$) and Adaptive Soft Constrained Decoding (selectively applying a probabilistic bonus to legal tokens only when the top-1 prediction was invalid). Recognizing the potential for CD to trap the model in sub-optimal local pathways, we further augmented the pipeline with Beam Search decoding \citep{sutskever2014sequence} and an Execution Feedback loop \citep{wang2018robust}, attempting to rescue queries by evaluating multiple constrained paths against a live SQLite database.
+
+Our rigorous ablation studies yielded a series of highly counter-intuitive, negative results that challenge the prevailing methodologies in structured generation:
+
+\begin{enumerate}
+    \item \textbf{The Destructive Nature of Redundant Constraints:} We found that applying Hard CD to the SFT model precipitated a catastrophic drop in performance, plunging the Execution Accuracy from 83.85\% down to 66.75\%. Rather than fixing the remaining semantic errors, the FSM constraint disrupted the model's autoregressive rhythm. When the model naturally leaned toward a token that was semantically meaningful but momentarily out-of-bounds according to the rigid FSM state, CD abruptly truncated the probability space. This forced the model down out-of-distribution generation paths, triggering pathological behaviors such as ``Number Bloat''—where the model generated endless streams of repetitive digits or hallucinatory characters simply because they were the only ``legal'' tokens remaining.
+    \item \textbf{The Ineffectiveness of Soft Constraints:} Our implementation of Adaptive Soft CD demonstrated that dynamic interventions are practically useless on highly competent models. Because the model's top-1 predicted token was grammatically valid in almost 100\% of the cases, the trigger condition for the adaptive constraint was virtually never met. The outputs remained mathematically identical to the baseline, proving that soft constraints cannot rectify semantic deviations.
+    \item \textbf{The Limits of Search and Feedback Heuristics:} While introducing Beam Search combined with Execution Feedback allowed the system to explore multiple constrained trajectories and discard those resulting in runtime errors, it fundamentally failed to overcome the semantic bottleneck. Although this advanced pipeline successfully recovered a fraction of the correct outputs previously destroyed by standard CD, the final execution accuracy consistently failed to surpass the 83.85\% ceiling established by the unconstrained SFT baseline.
+\end{enumerate}
+
+The primary contribution of this report is the empirical validation of a vital negative result: \textbf{Constrained Decoding cannot improve, and often degrades, the performance of high-quality Text-to-SQL models.} When an LLM achieves complete syntactic mastery through fine-tuning, its remaining errors are semantic logic failures \citep{wang2023selfconsistency}. Syntactic guardrails cannot solve semantic blindness. By documenting these findings in detail, we advocate for a strategic pivot within the Text-to-SQL research community—redirecting computational resources away from increasingly complex inference-time syntax constraints, and toward deeper schema-linking mechanisms, semantic grounding, and advanced reasoning formulations.
+
+
+%% ============================================================================
+%% SECTION 2: METHODOLOGY
+%% ============================================================================
+
+\section{Methodology}
+
+To rigorously investigate the interplay between semantic alignment and structural enforcement in Text-to-SQL tasks, we developed a comprehensive, multi-stage generation pipeline. Our architecture is designed to progressively isolate the effects of parameter optimization from inference-time interventions. The methodology consists of three primary phases: (1) Parameter-Efficient Fine-Tuning to establish a strong semantic baseline, (2) the implementation and ablation of both Hard and Adaptive Soft Constrained Decoding mechanisms, and (3) a sophisticated post-processing and execution-guided fallback strategy designed to mitigate the adverse side effects introduced by inference constraints.
+
+\subsection{Parameter-Efficient Fine-Tuning (QLoRA)}
+
+The foundation of our experimental framework relies on adapting a generalized large language model to the specific semantic distributions of the WikiSQL dataset \citep{zhong2017seq2sql}.
+We selected \texttt{meta-llama/Meta-Llama-3-8B-Instruct} \citep{llama3modelcard} as our base autoregressive model due to its state-of-the-art zero-shot reasoning capabilities and strong baseline code generation proficiency.
+
+However, conducting full-parameter fine-tuning on an 8-billion parameter model is computationally prohibitive and inherently prone to catastrophic forgetting, where the model loses its generalized linguistic capabilities.
+To circumvent these limitations, we employed Quantized Low-Rank Adaptation (QLoRA) \citep{dettmers2023qlora}. 
+This Parameter-Efficient Fine-Tuning (PEFT) technique enables highly memory-efficient training, allowing us to maximize learning capacity within our hardware constraints without suffering from catastrophic forgetting. 
+
+This optimization phase successfully aligned the model's generalized logic with the strict schema mapping required for the WikiSQL dataset, enabling the baseline model to achieve a 100\% Syntactic Validity Rate (SVR) prior to any inference-time interventions.
+
+\subsection{Constrained Decoding Mechanism}
+
+The core theoretical investigation of this project centers on the efficacy of Constrained Decoding (CD). While our SFT model demonstrated perfect adherence to baseline SQL grammar, it continued to make semantic errors (e.g., hallucinating schema identifiers or misapplying aggregation functions). The prevailing literature suggests that integrating grammatical bounds during generation can prevent structural divergence \citep{geng2023grammar, willard2023efficient}. To test this hypothesis, we engineered a deterministic Finite-State Machine (FSM) compiled from a regular expression (Regex) representing strict SQL syntax. This FSM operates directly on the model's logits during the autoregressive generation step.
+
+\subsubsection{Hard Constrained Decoding}
+In our initial implementation, termed ``Hard CD,'' the constraint mechanism acts as an absolute gatekeeper. At each decoding step $t$, the FSM evaluates its current state and computes the set of permissible subsequent tokens $V_{valid} \subseteq V_{vocab}$ based on the defined SQL grammar. The probability distribution over the vocabulary is modified by applying an infinite negative penalty (masking to $-\infty$) to all logits corresponding to invalid tokens:
+
+\begin{equation}
+P(y_t | y_{<t}) = \text{softmax}(logits_t + M_t)
+\end{equation}
+\noindent Where $M_t[i] = 0$ if token $i \in V_{valid}$, and $-\infty$ otherwise.
+
+While theoretically sound, our empirical observation revealed that Hard CD is highly destructive when applied to a heavily optimized model. If the LLM's natural semantic trajectory favors a token momentarily outside the rigid FSM definition, Hard CD abruptly truncates that probability mass. This violent redirection forces the model into low-confidence, out-of-distribution pathways, ultimately degrading the Execution Accuracy significantly.
+
+\subsubsection{Adaptive Soft Constrained Decoding}
+To mitigate the destructive nature of absolute masking, we hypothesized that a gentler, probabilistically driven constraint might preserve the model's semantic rhythm.
+We engineered an ``Adaptive Soft CD'' mechanism that intervenes only when the model's unconstrained top-1 prediction ($y_{top1}$) is grammatically invalid ($y_{top1} \notin V_{valid}$).
+In such cases, an additive mathematical bonus is applied exclusively to valid tokens.
+This dynamic strategy is designed to guide the model back to structural adherence only when strictly necessary, rather than permanently truncating its natural logit distribution.
+
+\subsection{Post-processing \& Execution Feedback}
+
+The application of FSM-based decoding introduced several pathological generation artifacts that the unconstrained SFT model did not naturally exhibit. To objectively evaluate the true potential of CD, we established a deterministic post-processing pipeline and, subsequently, an advanced Execution Feedback loop.
+
+\subsubsection{Resolving FSM Side Effects}
+Initial experiments revealed that rigid FSM constraints induced pathological artifacts, primarily ``Number Bloat'' and ``Spurious AND'' clauses (detailed deeply in Section 4.2). To evaluate the true potential of CD without these detriments, we applied deterministic post-processing: we utilized a truncation heuristic to match numeric prefixes against prompt entities, and refined the regex definition to remove optional branching that caused spurious conditions.
+
+\subsubsection{Execution-Guided Decoding Strategy}
+To push the performance boundaries beyond static constraints, we introduced a Two-Stage execution-grounded inference framework \citep{pourreza2023dinsql}.This strategy relies on the premise that syntactic validity does not guarantee semantic executability against a live database schema.
+
+We engineered a Two-Stage decoding pipeline. In Stage 1, the model generates a query using standard greedy decoding. The generated SQL is immediately parsed and executed against a localized SQLite instance of the WikiSQL database (\texttt{test.db}). If the query executes successfully (returning a valid result set), the process terminates, and the query is accepted.
+
+However, if Stage 1 yields a runtime execution error (e.g., due to a hallucinated column or incorrect aggregation target), the pipeline triggers Stage 2: a fallback mechanism powered by Beam Search combined with execution validation. We configured the decoder to perform Beam Search with a width of $k=5$. Instead of blindly selecting the beam with the highest cumulative log-probability, the execution feedback loop iteratively tests each of the top-$k$ generated hypotheses against the database. The system selects the highest-probability beam that executes without triggering an SQL exception.
+
+While our initial hypothesis suggested that temperature scaling combined with retries might induce sufficient semantic diversity to escape failure states, our rigorous empirical testing demonstrated that temperature sampling was vastly inferior—rescuing only a negligible fraction of queries. 
+Conversely, the structured exploration provided by Beam Search proved highly effective at discovering executable alternatives.
+
+
+%% ============================================================================
+%% SECTION 3: EXPERIMENTAL SETUP
+%% ============================================================================
+
+\section{Experimental Setup}
+
+To ensure the reproducibility of our findings and to rigorously isolate the variables contributing to semantic versus syntactic errors in Text-to-SQL generation, we established a strictly controlled experimental environment. This section details the dataset curation, the precise hyperparameter configurations utilized during the Parameter-Efficient Fine-Tuning (PEFT) phase, and the multi-tiered evaluation metrics we employed to scrutinize both the logical accuracy and the structural integrity of the generated queries.
+
+\subsection{Dataset and Preprocessing}
+
+Our experiments were conducted using the WikiSQL dataset \citep{zhong2017seq2sql}, a large-scale, crowd-sourced corpus containing natural language questions paired with their corresponding SQL queries, grounded across thousands of unique tabular schemas. The original dataset consists of 80,654 samples, partitioned into 56,355 training, 8,421 development, and 15,878 test examples.
+
+Given the computational bottlenecks inherent in training LLMs on consumer-grade hardware (a single NVIDIA T4 GPU), conducting full-dataset iterations was prohibitive. Consequently, we curated a representative subset of the WikiSQL dataset: 8,500 samples for training (QLoRA SFT), 1,500 for development (early stopping and \texttt{eval\_loss} monitoring), and a fixed hold-out set of 2,000 test examples for final evaluation.
+
+
+To maximize the model's ability to map natural language to the structured schema reliably, we implemented a rigorous preprocessing and serialization pipeline. Each database table schema was serialized into the prompt as a comma-separated list formatted as \texttt{column\_name (type)}. To enforce uniformity and eliminate the hallucination of arbitrary table identifiers—a common failure mode in zero-shot LLMs—all table names were normalized to a generic \texttt{table} keyword. Furthermore, the preprocessing pipeline identified all numeric columns and normalized values within the \texttt{WHERE} clauses: commas were stripped from numerical strings, and textual values were strictly lowercased and wrapped in single quotes. During schema mapping, column identifiers were enclosed in double quotes (e.g., \texttt{"Player"}) to align flawlessly with the local SQLite database expectations. This aggressive standardization ensures that the LLM focuses entirely on the semantic mapping task rather than struggling with variable syntactic formatting.
+
+\subsection{Training Details}
+
+To establish our Supervised Fine-Tuning (SFT) baseline, we fine-tuned the \texttt{meta-llama/Meta-Llama-3-8B-Instruct} model \citep{llama3modelcard}. To accommodate the 8-billion parameter model within the VRAM limits of a T4 GPU, we applied 4-bit Quantized Low-Rank Adaptation (QLoRA) \citep{dettmers2023qlora}. The base model weights were frozen and loaded in 4-bit NormalFloat precision. Trainable LoRA adapters were subsequently injected into all linear layers (both attention mechanisms and multi-layer perceptrons) to maximize the semantic learning capacity within our low-rank constraints.
+
+We configured the LoRA adapters with a rank of $r = 8$ and a scaling factor of $\alpha = 16$. This specific configuration dictates that out of the model's total 8,051,249,152 parameters, only 20,971,520 parameters were actively trained. This equates to a mere 0.26\% of the total parameter space. While this extreme parameter efficiency prevents catastrophic forgetting, it also establishes a strict upper limit on the model's capacity to internalize complex, novel schema mappings, which directly correlates to the plateauing of the evaluation loss observed during training.
+
+The model was optimized using the \texttt{paged\_adamw\_8bit} optimizer over 2 full epochs. To achieve an effective batch size of 16 while avoiding out-of-memory errors, we utilized a per-device batch size of 2 coupled with 8 gradient accumulation steps. We established a learning rate of 3e-5 and capped the maximum sequence length at 512 tokens, which comfortably accommodated both the serialized schema prompts and the generated SQL targets. To prevent overfitting, we monitored the \texttt{eval\_loss} on our 1,500-sample development set, implementing an early stopping mechanism with a patience of 3 evaluation steps.
+
+% [Figure 1: Training and evaluation loss curves during QLoRA fine-tuning here, demonstrating the stabilization of eval_loss]
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.45\linewidth]{fig1_loss_curve.pdf}
+  \caption{Training and evaluation loss curves during QLoRA fine-tuning.}
+  \label{fig:loss_curve}
+\end{figure}
+
+
+
+\subsection{Evaluation Metrics}
+
+Evaluating structured generation tasks requires orthogonal metrics to differentiate between superficial string similarities, logical correctness, and grammatical validity. We evaluated the generated SQL queries against the ground-truth targets using three distinct metrics.
+
+\textbf{Exact Match (EM):}
+Exact Match is a normalized string comparison metric. Before comparison, both the generated SQL and the ground-truth SQL undergo a normalization pass: all characters are lowercased, and extraneous whitespaces are collapsed. EM is a highly unforgiving metric; if a model generates a logically perfect query that utilizes a slightly different but valid syntactic format (e.g., adding an unnecessary but legal space before a comma), EM will penalize it as a failure. Consequently, EM serves as a baseline indicator of format adherence rather than true semantic success.
+
+\textbf{Execution Accuracy (EX):}
+Execution Accuracy is the ultimate gold standard for the Text-to-SQL domain. We constructed a robust evaluation pipeline that routes the generated query directly into a localized SQLite instance containing the WikiSQL \texttt{test.db}. EX measures whether the result set returned by executing the model's generated query perfectly matches the result set returned by executing the ground-truth query. This metric inherently forgives minor stylistic variations, column ordering differences, or equivalent logical formulations, focusing purely on the functional accuracy of the generated code. For this reason, EX is systematically higher than EM across all our experimental configurations.
+
+\textbf{Syntactic Validity Rate (SVR):}
+Because our research investigates Constrained Decoding, measuring the grammatical correctness of the output independently of its semantic accuracy is paramount. We define Syntactic Validity Rate as the percentage of generated outputs that can be successfully parsed as valid SQL statements.
+
+Crucially, we implemented a \textit{strict} SVR check leveraging the \texttt{sqlparse} Python library. Off-the-shelf, loose parsing mechanisms frequently yield false positives—for example, if a base zero-shot model outputs conversational filler like \textit{``Here is your query: SELECT * FROM table''}, a loose parser might extract the SQL and mark it valid. Our strict SVR protocol dictates that the \textit{entirety} of the generated output must be parseable, must explicitly contain a valid Data Manipulation Language (DML) type of \texttt{SELECT}, and must possess a well-formed \texttt{FROM} clause. Any presence of conversational natural language fragments, unclosed quotes, or missing keywords immediately fails the strict SVR check. This rigor ensures that when we report an SVR of 100\% for our SFT model, it reflects true, zero-hallucination structural adherence.
+
+
+%% ============================================================================
+%% SECTION 4: RESULTS AND ABLATION STUDIES
+%% ============================================================================
+
+\section{Results and Ablation Studies}
+
+To systematically deconstruct the interaction between parameter optimization and inference-time structural enforcement, we conducted extensive ablation studies on our reserved WikiSQL test set comprising 2,000 samples. This section presents our quantitative findings and provides a deep-dive analysis into the pathological generation behaviors induced by Constrained Decoding (CD). By evaluating the system at various stages of intervention—ranging from zero-shot inference to complex execution-guided Beam Search—we uncover a counter-intuitive empirical reality: for highly optimized models, strict syntactic constraints actively degrade semantic reasoning.
+
+\subsection{Overall Performance}
+
+We benchmarked six distinct configurations to isolate the contributions and detriments of each pipeline component. 
+The core performance metrics—Exact Match (EM), Execution Accuracy (EX), and Syntactic Validity Rate (SVR)—are detailed in Table~\ref{tab:overall} and visually summarized in Figure~\ref{fig:performance_bars}. 
+The data reveals a dramatic phase transition in model capability following Quantized Low-Rank Adaptation (QLoRA).
+
+\begin{table}[htb]
+\centering
+\caption{Overall performance comparison on the 2,000-sample WikiSQL test set. (*Strict SVR metric requires a fully isolated, parseable DML SELECT statement.)}
+\label{tab:overall}
+\begin{tabular}{l p{2cm} p{2cm} p{2cm}}
+\toprule
+\textbf{Configuration} & \textbf{Exact Match (EM)} & \textbf{Execution Accuracy (EX)} & \textbf{Syntactic Validity Rate (SVR)} \\
+\midrule
+Base Zero-Shot                & 0.00\%   & 0.00\%   & ${\sim}$0.00\%* \\
+Base + CD                     & 10.50\%  & 18.55\%  & 96.05\% \\
+SFT Only                      & 76.00\%  & 83.85\%  & 100.00\% \\
+SFT + Hard CD                 & 60.40\%  & 66.75\%  & 100.00\% \\
+SFT + Post-processing         & 75.65\%  & 83.55\%  & 100.00\% \\
+\textbf{SFT + CD + Post-processing} & \textbf{70.00\%} & \textbf{77.45\%} & \textbf{100.00\%} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% [Figure 2: Bar chart comparing Exact Match and Execution Accuracy across Base, SFT, and SFT+CD configurations here]
+\begin{figure}[htb]
+  \centering
+  \includegraphics[width=0.65\linewidth]{fig2_performance_bars.pdf}
+  \caption{Performance comparison on the WikiSQL test set. CD induces a significant regression in EM and EX metrics.}
+  \label{fig:performance_bars}
+\end{figure}
+
+
+
+ The unconstrained Base Zero-Shot model entirely fails to map its generations to the strict WikiSQL schema conventions, yielding 0.00\% on both EM and EX. Interestingly, applying Hard CD to this untrained base model immediately elevates the SVR to 96.05\% and achieves an EX of 18.55\%. This confirms the foundational premise of Constrained Decoding: it is highly effective at imposing valid structural formats on models that lack domain-specific syntactic alignment.
+
+However, the narrative inverts completely following fine-tuning. The SFT Only configuration achieves a flawless 100\% SVR organically, alongside a 76.00\% EM and an 83.85\% EX. The model has internalized the grammar. When we superimpose the Constrained Decoding FSM atop this highly competent model (SFT + CD), performance experiences a substantial regression. Exact Match plummets by 15.60 absolute percentage points (from 76.00\% down to 60.40\%), and Execution Accuracy drops correspondingly. While applying deterministic post-processing heuristic fixes recovers a portion of this loss (bringing EM back to 70.00\%), the fully constrained and patched system still severely lags behind the pure, unconstrained SFT baseline.
+
+\subsection{The Negative Impact of Constrained Decoding}
+
+To understand why a mechanism designed to ensure accuracy instead precipitates a 15.60\% drop in Exact Match, we must examine the token-level interventions of the Finite-State Machine (FSM). We conducted a granular, sample-by-sample crossover analysis comparing the pure SFT outputs against the SFT+CD outputs.
+
+\begin{table}[htb]
+\centering
+\caption{Crossover error analysis isolating the specific interventions where Constrained Decoding altered the SFT baseline outcome.}
+\label{tab:crossover}
+\begin{tabular}{p{4cm} c c}
+\toprule
+\textbf{Outcome Category} & \textbf{Number of Samples} & \textbf{Percentage of Test Set (n=2,000)} \\
+\midrule
+SFT Correct, CD Also Correct               & 1,164 & 58.20\% \\
+\textbf{SFT Correct $\to$ CD Wrong (Errors Introduced)} & \textbf{356} & \textbf{17.80\%} \\
+SFT Wrong $\to$ CD Correct (Errors Fixed)  & 44    & 2.20\% \\
+SFT Wrong, CD Also Wrong                   & 436   & 21.80\% \\
+\midrule
+\textbf{Net EM Change}                     & \textbf{$-$312} & \textbf{$-$15.60\%} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:crossover} unequivocally demonstrates that Constrained Decoding acts as a destructive force on the fine-tuned model. While the FSM manages to correct 44 edge-case hallucinations, it completely destabilizes 356 queries that the unconstrained model had natively generated correctly. Our deep dive into these 356 regressions identified several pathological generation artifacts directly caused by the regex-based state machine.
+
+\textbf{The ``Number Bloat'' Phenomenon:}
+The most prevalent artifact, accounting for nearly 198 of the destroyed samples, is ``Number Bloat.'' When the FSM transitions into a state expecting a numerical digit (e.g., parsing a numerical condition in a \texttt{WHERE} clause), it aggressively masks out the End-of-Sequence (EOS) token and whitespace tokens until its internal regex length limits are satisfied. The autoregressive LLM, possessing a high inherent probability to output a single digit and then terminate the value, suddenly finds the termination token set to negative infinity. Forced to choose from the remaining ``legal'' vocabulary—which is restricted solely to numbers—the model loops, hallucinating continuous streams of digits (e.g., generating \texttt{201212} instead of \texttt{2012}). While our subsequent post-processing scripts successfully truncated these bloated numbers by matching prefixes against the natural language prompt, the fact that CD actively induces this hallucination highlights the dangers of overriding a model's natural semantic rhythm.
+
+\textbf{The ``Spurious AND'' Artifact:}
+A secondary failure mode emerged from the optional branching inherent in robust grammar definitions.
+Our initial CD implementation included an optional \texttt{(?:AND cond)?} regex branch to accommodate multi-condition queries.
+When applied, the FSM temporarily elevated the probability space of the \texttt{AND} token.
+The SFT model, despite recognizing that the semantic context of the prompt did not warrant a second condition, was statistically nudged down this path.
+
+\textbf{The Failure of Adaptive Soft Constraints:}
+Recognizing the destructive nature of Hard CD, we hypothesized that an Adaptive Soft CD mechanism—which dynamically applies a positive logit bonus to valid tokens only when the model's top-1 prediction is grammatically invalid—would provide a safer alternative. However, this theoretical elegance collapsed in practice. Because the SFT model had already achieved a 100\% Syntactic Validity Rate organically, its top-1 predicted token was virtually always valid. Consequently, the trigger condition for the adaptive intervention was never met. Across our 100-sample pilot tests using Adaptive CD at varying strength modifiers ($\gamma \in \{0.3, 0.5, 0.7, 1.0\}$), the outputs were mathematically identical to the unconstrained baseline. The soft constraint remained permanently dormant because the model no longer suffered from the syntactic incompetence the tool was designed to fix.
+
+\subsection{Impact of Execution Feedback and Beam Search}
+
+To evaluate whether dynamic, execution-guided inference could overcome the limitations of static constraints, we analyzed the outcomes of the Two-Stage pipeline described in Section 2.3.1 \citep{pourreza2023dinsql}. As depicted in Figure~\ref{fig:execution_pipeline}, we tracked the recovery rates of both the Beam Search fallback and the temperature-scaled retry loop.
+
+% [Figure 3: Flowchart illustrating the Two-Stage Execution Feedback Pipeline and outcome distribution here]
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.4\linewidth]{fig3_execution_pipeline.pdf}
+  \caption{The Two-Stage Execution Feedback Pipeline.}
+  \label{fig:execution_pipeline}
+\end{figure}
+
+
+The execution outcomes yield two critical insights.
+First, simple probabilistic perturbation is practically useless for structured logic correction.
+The temperature-scaled retry mechanism managed to recover a mere 1 out of 2,000 samples (0.05\%).
+Altering the sampling temperature may introduce lexical diversity, but it does not equip the model with the determinism required to navigate complex, multi-step schema logic.
+
+Second, Beam Search proved immensely powerful at discovering \textit{executable} queries. Of the samples that failed Stage 1 greedy decoding, Beam Search successfully navigated the constrained FSM space to find an execution-valid query for 631 samples (31.55\% of the total dataset).
+
+However, this apparent triumph of Beam Search conceals a profound underlying limitation. Despite recovering 631 executable queries, the overall Two-Stage execution pipeline achieved a final Exact Match of only 70.25\% and an Execution Accuracy of 76.45\%. \textbf{This result remains notably inferior to the pure SFT Baseline (EM 76.00\%, EX 83.85\%).} The discrepancy reveals a fundamental truth about Text-to-SQL generation: \textbf{executability does not equate to correctness.} Beam Search, guided by the FSM and execution feedback, forced the model to hunt for a query that the SQLite engine would accept without throwing an error. However, in doing so, it often latched onto the wrong columns or the wrong aggregation functions—resulting in a query that runs perfectly but returns completely incorrect data. The execution feedback loop effectively masked the errors rather than solving them.
+
+Ultimately, the evaluation of this execution-guided pipeline confirms our overarching thesis. When a model's primary deficit lies in semantic grounding (e.g., distinguishing whether to \texttt{COUNT} an instance or return the \texttt{MAX} value), applying complex syntactic search heuristics or execution-guided constraints merely forces the model to generate highly compliant, grammatically flawless, yet factually incorrect SQL.
+
+
+%% ============================================================================
+%% SECTION 5: DISCUSSION AND ERROR ANALYSIS
+%% ============================================================================
+
+\section{Discussion and Error Analysis}
+
+The empirical results from our ablation studies present a complex narrative regarding the intersection of parameter-efficient fine-tuning and inference-time constraints. In response to critical inquiries raised during our preliminary evaluations, this section provides a comprehensive discussion of our training dynamics—specifically addressing the early stabilization of the validation loss—and subsequently conducts a deep-dive analysis into the specific failure modes and corner cases that characterize the limitations of current autoregressive Text-to-SQL generation.
+
+\subsection{Training Dynamics and the Evaluation Loss Plateau}
+
+As illustrated in Figure~\ref{fig:loss_curve}, during the QLoRA fine-tuning phase, the training loss steadily decreased to 0.4147, while the evaluation loss rapidly declined but plateaued around 0.6124 by Step 650. This plateau does not indicate premature convergence but reflects the fundamental capacity limits of our chosen PEFT architecture. Our configuration ($r=8, \alpha=16$) actively updated only 0.26\% of the model's parameters. This highly restricted parameter footprint is sufficient to rapidly internalize surface-level SQL syntax, organically achieving a 100\% SVR. However, bridging the semantic gap between ambiguous natural language and rigid relational schemas across unseen validation domains requires substantial parametric capacity. The plateau precisely marks the empirical boundary where syntactic learning ends and where cross-schema semantic reasoning fails to generalize without explicit schema-linking protocols.
+
+\subsection{Deep Dive into Error Types and Corner Cases}
+
+To understand the errors persisting beyond the evaluation loss plateau, we diagnosed the 480 exact match failures from our optimal SFT baseline. Our analysis confirms that the primary failure modes are deeply semantic. The dominant error (42.5\%, 204 samples) involves \textbf{Aggregation Function Confusion} (e.g., hallucinating \texttt{MAX()} instead of \texttt{COUNT()}). The second largest category (21.5\%, 103 samples) is \textbf{Wrong WHERE Column selection}, where the model extracts the correct entity but maps it to a semantically adjacent column. Beyond these, we identified 58 nuanced ``Corner Cases'' (${\sim}$12\% of errors), such as formatting artifacts, value truncation, and spurious \texttt{AND} conditions, exposing the brittleness of mapping probabilistic natural language to deterministic database logic. A statistical summary (Table~\ref{tab:error_summary}) and an exhaustive qualitative analysis of these corner cases are provided in Appendix~\ref{sec:appendix_corner_cases}.
+
+
+%% ============================================================================
+%% SECTION 6: CONCLUSION AND FUTURE WORK
+%% ============================================================================
+
+\section{Conclusion and Future Work}
+
+\subsection{Conclusion}
+
+This research has presented a comprehensive investigation into the robustness of Text-to-SQL generation using Large Language Models (LLMs), specifically focusing on the interplay between Parameter-Efficient Fine-Tuning (PEFT) and inference-time structural constraints.
+By leveraging QLoRA on the WikiSQL dataset, we successfully established a highly parameter-efficient and performant baseline model that organically internalizes domain-specific SQL formatting.
+
+The central contribution of this work lies in the critical re-evaluation of Constrained Decoding (CD) as a tool for improving state-of-the-art LLMs.
+While previous literature emphasized CD as an essential mechanism for ensuring syntactic validity, our rigorous ablation studies reveal a significant paradigm shift.
+For high-quality, fine-tuned models like our SFT Llama-3, the Syntactic Validity Rate (SVR) organically reaches 100\% without external intervention.
+In this regime, the introduction of logit-level grammatical constraints (Hard CD) becomes not only redundant but actively detrimental, inducing a catastrophic performance regression.
+
+\subsection{Future Work}
+
+The transition from a syntactic bottleneck to a semantic one necessitates a fundamental shift in future research. Since inference-time logit masking cannot correct logical deviations, we advocate moving toward cognitive and semantic enhancements. Future work should explore Chain-of-Thought (CoT) prompting to explicitly verbalize schema-linking logic before generation, and robust pre-processing layers (e.g., LLM-based Schema Linkers) to prune irrelevant columns and reduce the search space. Furthermore, shifting from binary syntactic constraints to semantic self-correction frameworks—where models iteratively refine queries based on database execution feedback—represents the true frontier of robust Text-to-SQL generation. Finally, evaluating larger trainable parameter footprints may help models internalize more complex semantic patterns currently limited by PEFT capacity ceilings.
+
+%% ============================================================================
+%% BIBLIOGRAPHY
+%% ============================================================================
+\newpage
+\bibliographystyle{plainnat}
+
+\begin{thebibliography}{99}
+
+\bibitem[Li et~al.(2023)]{li2023can}
+Jinyang Li, Binyuan Hui, Ge~Qu, Binhua Yang, Fei~Li, Bowen Cheng, Yongbin Li, and others.
+\newblock Can {LLM} already serve as a database interface? {A} big bench for large-scale database grounded {Text-to-SQL}s.
+\newblock In \textit{Advances in Neural Information Processing Systems (NeurIPS)}, 2023.
+
+\bibitem[Rozi\`ere et~al.(2023)]{roziere2023codellama}
+Baptiste Rozi\`ere, Jonas Gehring, Fabian Gloeckle, Sten Sootla, Itai~Gat, Xiaoqing~Ellen Tan, Yossi Adi, Jingyu Liu, Tal Remez, J\'er\'emy Rapin, and others.
+\newblock Code {Llama}: Open foundation models for code.
+\newblock \textit{arXiv preprint arXiv:2308.12950}, 2023.
+
+\bibitem[AI@Meta(2024)]{llama3modelcard}
+AI@Meta.
+\newblock Llama 3 model card, 2024.
+\newblock \url{https://github.com/meta-llama/llama3}.
+
+\bibitem[Dettmers et~al.(2023)]{dettmers2023qlora}
+Tim Dettmers, Artidoro Pagnoni, Ari Holtzman, and Luke Zettlemoyer.
+\newblock {QLoRA}: Efficient finetuning of quantized {LLM}s.
+\newblock In \textit{Advances in Neural Information Processing Systems (NeurIPS)}, volume~36, 2023.
+
+\bibitem[Scholak et~al.(2021)]{scholak2021picard}
+Torsten Scholak, Nathan Schucher, and Dzmitry Bahdanau.
+\newblock {PICARD}: Parsing incrementally for constrained auto-regressive decoding from language models.
+\newblock In \textit{Proceedings of the 2021 Conference on Empirical Methods in Natural Language Processing (EMNLP)}, pages 9895--9901, 2021.
+
+\bibitem[Geng et~al.(2023)]{geng2023grammar}
+Saibo Geng, Ljubomir Josifovski, Oleksandr Maksymets, Yonatan Wood, and Leonid Sigal.
+\newblock Grammar-constrained decoding for structured {NLP} tasks.
+\newblock \textit{arXiv preprint arXiv:2305.13971}, 2023.
+
+\bibitem[Willard and Louf(2023)]{willard2023efficient}
+Brandon~T. Willard and R\'emi Louf.
+\newblock Efficient guided generation for large language models.
+\newblock \textit{arXiv preprint arXiv:2307.09702}, 2023.
+
+\bibitem[Zhong et~al.(2017)]{zhong2017seq2sql}
+Victor Zhong, Caiming Xiong, and Richard Socher.
+\newblock {Seq2SQL}: Generating structured queries from natural language using reinforcement learning.
+\newblock \textit{arXiv preprint arXiv:1709.00103}, 2017.
+
+\bibitem[Wang et~al.(2023)]{wang2023selfconsistency}
+Xuezhi Wang, Jason Wei, Dale Schuurmans, Quoc~V. Le, Ed~H. Chi, Sharan Narang, Aakriti Chowdhery, and Denny Zhou.
+\newblock Self-consistency improves chain of thought reasoning in language models.
+\newblock In \textit{The Eleventh International Conference on Learning Representations (ICLR)}, 2023.
+
+\bibitem[Sutskever et~al.(2014)]{sutskever2014sequence}
+Ilya Sutskever, Oriol Vinyals, and Quoc~V. Le.
+\newblock Sequence to sequence learning with neural networks.
+\newblock In \textit{Advances in Neural Information Processing Systems (NeurIPS)}, pages 3104--3112, 2014.
+
+\bibitem[Wang et~al.(2018)]{wang2018robust}
+Chenglong Wang, Kedar Tatwawadi, Marc Brockschmidt, Po-Sen Huang, Yi~Mao, Oleksandr Polozov, and Rishabh Singh.
+\newblock Robust {Text-to-SQL} generation with execution-guided decoding.
+\newblock \textit{arXiv preprint arXiv:1807.03100}, 2018.
+
+\bibitem[Pourreza and Rafiei(2023)]{pourreza2023dinsql}
+Mohammadreza Pourreza and Davood Rafiei.
+\newblock {DIN-SQL}: Decomposed in-context learning of {Text-to-SQL} with self-correction.
+\newblock In \textit{Advances in Neural Information Processing Systems (NeurIPS)}, 2023.
+
+\end{thebibliography}
+
+\newpage
+\appendix
+\section{Detailed Qualitative Error Analysis}
+\label{sec:appendix_corner_cases}
+
+\begin{table}[htbp]
+\centering
+\caption{Summary of semantic corner cases and error categories persisting in the SFT Only configuration.}
+\label{tab:error_summary}
+\begin{tabularx}{\textwidth}{l c X}
+\toprule
+\textbf{Error Category} & \textbf{Freq.} & \textbf{Core Failure Mode} \\
+\midrule
+Formatting \& Quotation Artifacts & 13 & Copying raw prompt quotes instead of standard SQL formatting. \\
+WHERE Value Truncation/Extension  & 31 & Failing to precisely isolate entity boundaries in natural language. \\
+Spurious AND                      & 6  & Hallucinating extra conditions based on contextual noise. \\
+Unit Inconsistency                & 2  & Appending physical units to numerical float columns. \\
+Date \& Spelling Mismatches       & 4  & Conversational date formats or subword tokenization typos. \\
+Missing Multi-Conditions          & 2  & Dropping secondary conditions in dense prompts due to attention deficit. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+This appendix provides a deep-dive into the ``Corner Cases'' identified in Section 5.2, illustrating the subtle brittleness of mapping probabilistic natural language directly to deterministic database logic.
+
+\textbf{Corner Case 1: Formatting Differences and Quotation Artifacts (13 cases)}
+\begin{itemize}
+    \item \textbf{Phenomenon:} The model generates queries that are logically identical to the ground truth but contain micro-variations in spacing or quotation formatting.
+    \item \textbf{Root Cause:} When dealing with string literals, the LLM often acts as a literal transcriber, copying quotation marks directly from the natural language prompt rather than applying standard SQL string formatting. For example, if the prompt mentions \texttt{"jak 3"}, the model outputs \texttt{WHERE "Title" = '"jak 3"'}, inadvertently double-quoting the value.
+    \item \textbf{Impact:} This strictly penalizes the Exact Match (EM) metric. The impact on Execution Accuracy (EX) varies depending on whether the underlying SQLite engine strictly enforces exact string matching for the specific column data.
+\end{itemize}
+
+\textbf{Corner Case 2: WHERE Value Truncation and Extension (31 cases)}
+\begin{itemize}
+    \item \textbf{Phenomenon:} The model fails to cleanly isolate the exact substring required for the \texttt{WHERE} clause, either truncating essential nouns or including conversational modifiers.
+    \item \textbf{Root Cause:} This represents a fundamental Natural Language Understanding (NLU) failure. The autoregressive decoder struggles to determine the precise boundaries of a database entity within a conversational sentence. In extension cases, the model includes articles or adjectives (e.g., extracting \texttt{'the transamerica'} or \texttt{'miss virginia'} instead of the normalized \texttt{'transamerica'} and \texttt{'virginia'}). In truncation cases, it prematurely outputs the EOS token or closes the string before capturing the full entity (e.g., outputting \texttt{'tata sabaya'} instead of \texttt{'tata sabaya lava domes'}).
+    \item \textbf{Impact:} These extraction failures guarantee a mismatch at the database level, resulting in both EM and EX failures.
+\end{itemize}
+
+\textbf{Corner Case 3: The ``Spurious AND'' (6 cases)}
+\begin{itemize}
+    \item \textbf{Phenomenon:} The model hallucinates additional, non-existent \texttt{WHERE} conditions.
+    \item \textbf{Root Cause:} LLMs possess a strong bias toward utilizing all temporal or contextual information present in the prompt. If a question asks, ``In 1984, did the Falcons win the game?'', the model correctly targets the ``Opponent'' column for the Falcons but mistakenly assumes that ``1984'' must also act as a filtering constraint, generating \texttt{AND "Date" = '1984'}. 
+    \item \textbf{Impact:} This completely invalidates both EM and EX.
+\end{itemize}
+
+\textbf{Corner Case 4: Unit Inconsistency (2 cases)}
+\begin{itemize}
+    \item \textbf{Phenomenon:} The model generates numerical values appended with physical units, such as \texttt{WHERE "Height" = '2.01 m'} instead of the correct \texttt{WHERE "Height" = '2.01'}.
+    \item \textbf{Root Cause:} The model accurately identifies the constraint within the natural language text but lacks the schema-aware reasoning to realize that the target database column stores floating-point numeric types stripped of their string unit suffixes.
+\end{itemize}
+
+\textbf{Corner Case 5 \& 6: Date Format and Spelling Mismatches (4 cases)}
+\begin{itemize}
+    \item \textbf{Phenomenon:} The model alters the chronological formatting (e.g., \texttt{31 january 2008} instead of \texttt{january 31, 2008}) or generates slightly misspelled entities (e.g., \texttt{beckker} instead of \texttt{becker}).
+    \item \textbf{Root Cause:} The LLM applies its pre-trained linguistic flexibility to rewrite dates, entirely unaware that the SQLite database relies on exact string matching. Spelling errors are artifacts of subword tokenization boundaries and probabilistic sampling during generation.
+\end{itemize}
+
+\textbf{Corner Case 7: Missing Multi-Conditions (2 cases)}
+\begin{itemize}
+    \item \textbf{Phenomenon:} When a prompt contains multiple implicit filtering criteria, the model only captures one, dropping the subsequent conditions.
+    \item \textbf{Root Cause:} This demonstrates an attention deficit within the transformer architecture when processing dense query requirements.
+\end{itemize}
+
+\end{document}
