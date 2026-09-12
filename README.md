@@ -14,44 +14,21 @@
 
 ---
 
-## Executive Summary & Core Empirical Findings
+## Summary
 
-In production enterprise Text-to-SQL systems, **Constrained Decoding (CD)**—enforcing formal grammar and schema adherence at inference time via Finite State Machine (FSM) logit masking—is widely considered an indispensable safeguard against syntax errors and hallucinations.
+Constrained decoding (CD) enforces schema and grammar validity at inference time by masking a model's logits against a finite state machine. It is a common safeguard in Text-to-SQL pipelines. This project measures whether that safeguard improves correctness once the model underneath has been fine-tuned.
 
-This project challenges the universal necessity of this paradigm through rigorous, large-scale empirical analysis on the **WikiSQL benchmark ($n = 2,000$)** using **Meta-Llama-3-8B-Instruct** fine-tuned via **QLoRA (4-bit, rank $r=8$)**.
+We fine-tune Meta-Llama-3-8B-Instruct with QLoRA (4-bit, rank r=8) on WikiSQL and evaluate on 2,000 held-out queries against live SQLite execution. Supervised fine-tuning alone already produces parse-valid SQL on all 2,000 held-out samples, so the constrained layer adds no syntactic coverage; where it changes the output, accuracy drops. Execution accuracy falls from 83.85% (SFT only) to 66.75% (SFT + hard CD), and Exact Match from 76.00% to 60.40%.
 
-```
-                       ┌────────────────────────────────────────────────────────┐
-                       │               THE CENTRAL EMPIRICAL PARADOX            │
-                       │     Syntactic Validity != Semantic Execution Correctness│
-                       └────────────────────────────────────────────────────────┘
+The result is narrow but useful: syntactic validity and semantic correctness are separable, and a grammar constraint layered on a fine-tuned model can trade accuracy away without buying additional validity.
 
-    [Base Zero-Shot]               [SFT Only Baseline]             [SFT + Hard Constrained Decoding]
-       SVR: ~0.0%                      SVR: 100.0%                            SVR: 100.0%
-       EM :  0.0%                      EM :  76.0%                            EM :  60.4%  (-15.6 pp)
-       EX :  0.0%                      EX :  83.9%                            EX :  66.8%  (-17.1 pp)
-            │                               │                                      │
-            └──────────────┬────────────────┴──────────────────────────────────────┘
-                           │
-                           ▼
-          "Imposing hard grammatical constraints on a syntactically competent model
-           severely degrades semantic performance by truncating probability mass
-           and trapping the autoregressive decoder in pathological local minima."
-```
+### Key Findings
 
-### Key Takeaways
-
-1. **Syntactic Mastery via Fine-Tuning Alone**:
-   Supervised Fine-Tuning (SFT) with QLoRA internalizes domain-specific SQL formatting completely, achieving a **100.0% strict Syntactic Validity Rate (SVR)** on held-out test data without any inference-time interventions.
-2. **The Destructive Nature of Hard Constraints**:
-   Superimposing a rigid regex-to-DFA FSM mask over the SFT model precipitates a catastrophic performance drop: **Execution Accuracy (EX) plunges from 83.85% to 66.75%** (-17.1 pp) and **Exact Match (EM) drops from 76.00% to 60.40%** (-15.6 pp).
-3. **Root Cause: Pathological Generation Artifacts**:
-   - **"Number Bloat"**: In numerical states, the FSM aggressively masks out End-of-Sequence (`EOS`) and whitespace tokens. The LLM, forced to select only from remaining "valid" digit tokens, enters an infinite numeric loop (e.g., generating `201212` instead of `2012`), accounting for **~198 degraded instances**.
-   - **"Spurious AND"**: Optional branching in schema regexes nudges the probability distribution toward generating hallucinated extra filter conditions.
-4. **Crossover Asymmetry**:
-   Granular error tracking reveals that Hard CD repaired **49 edge-case errors**, but simultaneously broke **361 previously correct queries**—resulting in a **net loss of -312 queries (-15.60%)**.
-5. **Execution-Guided Two-Stage Beam Search ($k=5$)**:
-   By routing queries through a localized SQLite execution engine and triggering Beam Search ($k=5$) exclusively upon database exceptions, we **recovered 631 runtime execution failures (31.55% of the total test set)**. However, because syntactic executability does not guarantee semantic alignment, the final EX settled at **76.45%**, confirming that semantic column and aggregation selection remains the true bottleneck.
+1. **Fine-tuning already saturates syntactic validity.** QLoRA SFT internalizes the target SQL grammar and produces parse-valid queries on all 2,000 held-out samples (Table 1) with no inference-time intervention. Hard CD has no syntactic headroom to recover.
+2. **Hard constraints reduce semantic accuracy.** Overlaying a regex-to-DFA FSM mask on the SFT model lowers Execution Accuracy from 83.85% to 66.75% (-17.1 pp) and Exact Match from 76.00% to 60.40% (-15.6 pp).
+3. **The failure mode is degenerate decoding, not malformed SQL.** In numerical states the mask removes EOS and whitespace tokens, which can force the decoder into digit loops (for example emitting `201212` where `2012` was intended, roughly 198 instances). Optional branches in the schema regex bias the distribution toward spurious extra filters.
+4. **The crossover is strongly asymmetric.** Hard CD repaired 49 borderline errors but broke 361 previously correct queries, a net loss of 312 samples (-15.60%).
+5. **Execution-guided recovery restores executability, not correctness.** Routing failures through SQLite and running beam search (k=5) on exceptions recovers 631 runtime failures (31.55% of the test set), but the final pipeline reaches only 76.45% EX. Semantic column and aggregation selection remains the bottleneck.
 
 ---
 
@@ -132,10 +109,10 @@ Granular query-by-query divergence tracking on the $2,000$ test samples:
 | Transition Category | Sample Count | Percentage | Status |
 |:---|:---:|:---:|:---|
 | **SFT Correct & CD Also Correct** | 1,159 | 57.95% | Unaffected |
-| **SFT Correct $\to$ CD Wrong (Corrupted by CD)** | **361** | **18.05%** | :x: **Severe Degradation (Cliff Drop)** |
-| **SFT Wrong $\to$ CD Correct (Repaired by CD)** | 49 | 2.45% | :white_check_mark: Minor Correction |
+| **SFT Correct $\to$ CD Wrong (Corrupted by CD)** | **361** | **18.05%** | **Regression** |
+| **SFT Wrong $\to$ CD Correct (Repaired by CD)** | 49 | 2.45% | Small correction |
 | **SFT Wrong & CD Also Wrong** | 431 | 21.55% | Shared Semantic Errors |
-| **Net Exact Match Impact of CD** | **-312** | **-15.60%** | **Overall Negative Return** |
+| **Net Exact Match Impact of CD** | **-312** | **-15.60%** | **Net decrease** |
 
 ---
 
