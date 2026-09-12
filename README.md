@@ -1,4 +1,4 @@
-# Production-Grade Constrained Text-to-SQL Engine
+# Constrained Decoding for Text-to-SQL
 
 [![CI - Evaluation & FSM Tests](https://github.com/CalvinL10/text2sql-constrained/actions/workflows/eval-ci.yml/badge.svg)](https://github.com/CalvinL10/text2sql-constrained/actions/workflows/eval-ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue.svg)](https://www.python.org/downloads/)
@@ -6,13 +6,11 @@
 [![PEFT QLoRA](https://img.shields.io/badge/Fine--Tuning-QLoRA%20(4--bit)-purple.svg)](https://github.com/artidoro/qlora)
 [![Decoding Outlines FSM](https://img.shields.io/badge/Decoding-Outlines%20Regex--to--DFA-orange.svg)](https://github.com/dottxt-ai/outlines)
 [![Fast CPU Eval](https://img.shields.io/badge/Eval%20Reproduction-<1s%20(CPU)-success.svg)](#instant-cpu-reproduction-guide-)
-[![Paper PDF](https://img.shields.io/badge/Report-NeurIPS%20Format%20(PDF)-brightgreen.svg)](paper/Robust_Text_to_SQL_Generation_NeurIPS_2024.pdf)
+[![Report PDF](https://img.shields.io/badge/Report-(PDF)-blue.svg)](paper/Technical_Report.pdf)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-> **USC CSCI 566 Deep Learning Final Research Project**  
-> **Author**: Zishun Liu ([@CalvinL10](https://github.com/CalvinL10)), Junzhe Tang, Yunpu Fan, Sreekant Baheti, Ashwath Subash  
-> **Affiliation**: University of Southern California (USC)  
-> **Paper**: [Robust Text-to-SQL Generation via Fine-Tuning and Constrained Decoding](paper/Robust_Text_to_SQL_Generation_NeurIPS_2024.pdf)
+> Robust Text-to-SQL generation: QLoRA fine-tuning of Llama-3-8B with Outlines FSM
+> constrained decoding, plus an ablation on the limits of hard grammatical constraints.
 
 ---
 
@@ -198,7 +196,7 @@ python src/eval_all.py --crossover
 *Expected Terminal Output:*
 ```
 -------------------------------------------------------------------------------------
-  PRODUCTION-GRADE TEXT-TO-SQL REPRODUCTION BENCHMARK (WikiSQL)
+  TEXT-TO-SQL REPRODUCTION BENCHMARK (WikiSQL)
 -------------------------------------------------------------------------------------
 Configuration                          | n    |  EM (%) |  SVR (%) |  EX (%) |  Speed
 -------------------------------------------------------------------------------------
@@ -275,7 +273,7 @@ text2sql-constrained/
 │   ├── 02_base_model_cd_ablation.ipynb
 │   └── 03_two_stage_execution_feedback_beam.ipynb
 ├── paper/
-│   ├── Robust_Text_to_SQL_Generation_NeurIPS_2024.pdf # Complete final research report
+│   ├── Technical_Report.pdf # Complete final research report
 │   └── src/                          # LaTeX source code, style files, and figures
 ├── predictions/                      # Complete model generation outputs (2,000 samples each)
 │   ├── 01_base_zeroshot.jsonl
@@ -307,13 +305,11 @@ text2sql-constrained/
 If you find this codebase or research report helpful in your work, please cite:
 
 ```bibtex
-@article{liu2024robusttext2sql,
+@techreport{zishunliu_text2sql,
   title={Robust Text-to-SQL Generation via Fine-Tuning and Constrained Decoding},
   author={Liu, Zishun and Tang, Junzhe and Fan, Yunpu and Baheti, Sreekant and Subash, Ashwath},
-  journal={USC CSCI 566 Deep Learning Research Report},
-  year={2024},
-  institution={University of Southern California},
-  url={https://github.com/CalvinL10/text2sql-constrained}
+  year={2026},
+  note={Technical report}
 }
 ```
 
