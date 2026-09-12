@@ -139,7 +139,7 @@ Detailed categorization of the remaining failures in the optimal SFT Only config
 | Figure 1: QLoRA Loss Curves | Figure 2: Ablation Performance Degradation |
 |:---:|:---:|
 | ![Figure 1](figures/fig1_loss_curve.png) | ![Figure 2](figures/fig2_performance_bars.png) |
-| *Training and evaluation loss during QLoRA fine-tuning. The validation loss stabilizes at 0.6124 (Step 650), representing the parameter capacity boundary.* | *Comparative accuracy across configurations. Note the -15.6% EM and -17.1% EX cliff drops when applying Hard CD to the fine-tuned model.* |
+| *Training and evaluation loss during QLoRA fine-tuning. The validation loss stabilizes at 0.6124 (Step 650), representing the parameter capacity boundary.* | *Comparative accuracy across configurations. Note the -15.6% EM and -17.1% EX drops when applying Hard CD to the fine-tuned model.* |
 
 | Figure 3: Two-Stage Execution Feedback Flowchart |
 |:---:|
