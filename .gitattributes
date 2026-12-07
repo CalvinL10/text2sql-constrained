@@ -1,2 +1,2 @@
-notebooks/*.ipynb linguist-documentation
-*.tex linguist-documentation
+*.ipynb linguist-detectable=false
+*.tex linguist-detectable=false
