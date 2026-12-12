@@ -28,7 +28,7 @@ The result is narrow but useful: syntactic validity and semantic correctness are
 2. **Hard constraints reduce semantic accuracy.** Overlaying a regex-to-DFA FSM mask on the SFT model lowers Execution Accuracy from 83.85% to 66.75% (-17.1 pp) and Exact Match from 76.00% to 60.40% (-15.6 pp).
 3. **The failure mode is degenerate decoding, not malformed SQL.** In numerical states the mask removes EOS and whitespace tokens, which can force the decoder into digit loops (for example emitting `201212` where `2012` was intended, roughly 198 instances). Optional branches in the schema regex bias the distribution toward spurious extra filters.
 4. **The crossover is strongly asymmetric.** Hard CD repaired 49 borderline errors but broke 361 previously correct queries, a net loss of 312 samples (-15.60%).
-5. **Execution-guided recovery restores executability, not correctness.** Routing failures through SQLite and running beam search (k=5) on exceptions recovers 631 runtime failures (31.55% of the test set), but the final pipeline reaches only 76.45% EX. Semantic column and aggregation selection remains the bottleneck.
+5. **Execution-guided fallback restores executability, not semantics; schema-aware fallback is cleaner.** In the diagnostic two-stage experiment (`notebooks/03_two_stage_execution_feedback_beam.ipynb`), re-decoding 635 stage-one errors yields 1,997/2,000 (99.85%) executable SQL queries (631 beam + 1 temperature retry + 1,365 greedy) yet reaches only 76.45% EX (70.25% EM). By contrast, label-free schema-aware fallback (`Hybrid v2`) invokes constrained decoding only on invalid column references, keeping 100.00% SVR and reaching 84.00% EX (76.05% EM).
 
 ---
 
@@ -60,23 +60,25 @@ flowchart TD
     N -->|Result Mismatch / Exception| P[Execution Accuracy EX FAIL]
 ```
 
-### 2. Two-Stage Execution Feedback & Beam Search Loop
+### 2. Diagnostic Two-Stage Execution Feedback & Beam Search Loop
 
 ```mermaid
 flowchart LR
     Start([User Question + Table Schema]) --> S1[Stage 1: Fast Greedy Inference]
-    S1 --> Exec1{Execute on SQLite}
+    S1 --> Exec1{Diagnostic Stage-1 Gate}
     
-    Exec1 -->|Success: 68.25%| Accept[Accept Query\nEM: 70.25%, EX: 76.45%]
-    Exec1 -->|Runtime Error: 31.75%| S2[Stage 2: Beam Search k=5 Fallback]
+    Exec1 -->|Kept: 68.25% / 1,365| Accept[Final Output\nEM: 70.25%, EX: 76.45%, Exec: 99.85%]
+    Exec1 -->|Routed to Stage 2: 31.75% / 635| S2[Stage 2: Beam Search k=5 + Temp Retry]
     
-    S2 --> Exec2{Validate Beams on SQLite}
-    Exec2 -->|Found Executable: 31.55%\n631 Queries Rescued| Recovered[Recovered Executable Beam]
-    Exec2 -->|All Beams Fail: 0.20%| Fail[Fallback / Temperature Retry]
+    S2 --> Exec2{Validate Candidates on SQLite}
+    Exec2 -->|Executable: 631 Beam + 1 Retry| Recovered[Recovered Executable SQL]
+    Exec2 -->|Failed: 3 / 0.15%| Fail[Fallback Output]
     
     Recovered --> Accept
     Fail --> Accept
 ```
+
+> *Diagnostic note*: In `notebooks/03_two_stage_execution_feedback_beam.ipynb` (Step 10b), Stage 2 routing was triggered on either a SQLite execution failure or a Stage-1 EM mismatch to measure an upper bound on execution-guided candidate recovery; for strictly label-free inference-time routing, see **Hybrid v2 (Schema-Aware Fallback)** in `src/hybrid_inference.py` (**84.00% EX / 100.00% SVR**).
 
 ---
 
@@ -144,7 +146,7 @@ Detailed categorization of the remaining failures in the optimal SFT Only config
 | Figure 3: Two-Stage Execution Feedback Flowchart |
 |:---:|
 | ![Figure 3](figures/fig3_execution_pipeline.png) |
-| *Execution feedback architecture showing Stage 1 greedy acceptance (68.25%) and Stage 2 beam search recovery (31.55%, 631 instances).* |
+| *Diagnostic two-stage execution-feedback pipeline: 1,365 Stage-1 greedy outputs (68.25%) and 635 Stage-2 re-decoded queries (631 beam + 1 retry executable, 1,997/2,000 = 99.85% total executability).* |
 
 ---
 
